@@ -2226,7 +2226,7 @@ function route(){
  for(const a of navItems){if(a.dataset.navTopic===root)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  for(const a of document.querySelectorAll('.topnav a')){if(a.hash==='#'+root||(a.hash==='#topics'&&topics.has(root)))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  $('topic-select').value=topics.has(root)?root:'topics';
- document.title=(topics.get(root)||({topics:'Topic directory',index:'Evidence index',methods:'Sources and methodology',relationships:'Chronology across topics'}[root]))+' | Sunnah & ritual law';
+ document.title='Tracing the Sunnah';
  if(root==='index')drawIndex();
  if(changed){window.scrollTo(0,0);let active=navItems.find(x=>x.dataset.navTopic===root);if(active&&window.innerWidth>850){const side=document.querySelector('.sidebar');let a=active.getBoundingClientRect(),b=side.getBoundingClientRect();if(a.top<b.top||a.bottom>b.bottom)side.scrollTop+=a.top-b.top-100}}
  if(id!==root)requestAnimationFrame(()=>{target.scrollIntoView({block:'start'});if(target.classList.contains('evidence-card'))target.focus({preventScroll:true})});
