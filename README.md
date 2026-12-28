@@ -1,9 +1,9 @@
 # Tracing the Sunnah: build from the database
 
-`salah_chronology.sqlite` is the only place content is edited. `index.html` is generated from it and should not be edited by hand.
+`topics.sqlite` is the only place content is edited. `index.html` is generated from it and should not be edited by hand.
 
 ```
-salah_chronology.sqlite   edit content here
+topics.sqlite             edit content here
 build.py                  reads the database, checks it, writes index.html
 static/style.css          page styles (inlined into index.html at build time)
 static/app.js             routing, search, evidence index, CSV export
