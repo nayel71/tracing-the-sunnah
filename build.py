@@ -14,8 +14,6 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
-from datetime import datetime
-
 
 HERE = Path(__file__).parent
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
@@ -192,18 +190,21 @@ class Renderer:
         return ('<article class="relationship">'
                 f'<div class="relation-type">{t(l["classification"])}</div><h4>{t(l["relation"])}</h4>'
                 f'<p>{t(l["basis"])}</p><p><b>Dating confidence:</b> {t(l["confidence"])}</p>'
-                f'<p><b>Interpretation:</b> {t(l["caveat"])}</p>'
-                '<details class="compact"><summary>Supporting sources</summary>'
+                + (f'<p><b>Interpretation:</b> {t(l["caveat"])}</p>' if l['caveat'] else '')
+                +                 '<details class="compact"><summary>Supporting sources</summary>'
                 f'{self.refs(ids_of(l["evidence_ids"]), here)}</details></article>')
 
     def judgment(self, j):
         death = f' (d. {t(j["death_ah"])} AH)' if j['death_ah'] else ''
+        reason = f'<p>{t(j["reason"])}</p>' if j['reason'] else ''
+        provenance = (f'<p class="meta">{t(j["provenance"])}</p>'
+                      if j['provenance'] and j['provenance'] != 'Previously indexed attribution' else '')
         return ('<div class="judgment-card">'
                 f'<div class="meta">{t(j["assessment_scope"])} · {t(j["id"])}</div>'
                 f'<h4>{t(j["authority"])}{death} — {t(j["judgment"])}</h4>'
-                f'<p><b>Subject:</b> {t(j["subject"])}</p><p>{t(j["reason"])}</p>'
+                f'<p><b>Subject:</b> {t(j["subject"])}</p>{reason}'
                 f'<p>{ext_link(j["url"], t(j["source_ref"]) + " ↗")}</p>'
-                f'<p class="meta">{t(j["provenance"])}</p></div>')
+                f'{provenance}</div>')
 
     # ---- evidence card
     def card(self, i, tp):
@@ -221,22 +222,26 @@ class Renderer:
             judg = (f'<details class="technical"><summary>Hadith-critical judgments ({len(js)})</summary>'
                     + ''.join(self.judgment(j) for j in js)
                     + '<p><a href="#hadith-criticism">Open complete criticism index →</a></p></details>')
+        dating = (f'<div class="full"><dt>Dating basis</dt><dd>{t(r["dating_basis"])}</dd></div>'
+                  if r['dating_basis'] else '')
+        chain_note = f'<p>{t(r["chain_assessment"])}</p>' if r['chain_assessment'] else ''
         source_link = ext_link(r["url"], t(r["source"]) + ' <span aria-hidden="true">↗</span>', "source-link")
+        significance = (f'<div class="significance"><b>Assessment</b><p>{t(r["assessment"])}</p></div>\n'
+                        if r['assessment'] else '')
         return (f'<article class="evidence-card" data-evidence-id="{a(i)}" id="{tp["slug"]}--{a(i)}" tabindex="-1">\n'
                 f'<div class="ev-head"><div><h4>{t(r["issue"])}</h4><div class="attribution">{t(r["authority"])}</div></div>'
                 f'<span class="ref-id">{t(i)}</span></div>\n'
                 f'{related}<p class="witness">{t(r["witness"])}</p>\n'
                 f'<p class="source-line">{source_link}</p>\n'
-                '<div class="significance"><b>Assessment</b>'
-                f'<p>{t(r["assessment"])}</p></div>\n'
+                f'{significance}'
                 '<dl class="evidence-meta">'
                 f'<div><dt>Reported period</dt><dd>{t(r["event_period"])}</dd></div>'
                 f'<div><dt>Date status</dt><dd>{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</dd></div>'
-                f'<div class="full"><dt>Dating basis</dt><dd>{t(r["dating_basis"])}</dd></div>'
+                f'{dating}'
                 f'<div class="full"><dt>Authentication</dt><dd>{t(r["authentication"])}</dd></div></dl>\n'
                 '<details class="technical"><summary>Transmission and chain notes</summary>'
                 f'<p><b>{t(r["report_type"])}</b></p><p class="chain" dir="auto">{t(r["core_chain"])}</p>'
-                f'<p>{t(r["chain_assessment"])}</p>{xref}</details>{judg}</article>')
+                f'{chain_note}{xref}</details>{judg}</article>')
 
     # ---- topic page sections
     def evidence_section(self, tp):
@@ -260,9 +265,10 @@ class Renderer:
 
     def period_item(self, i, tp):
         r = self.ev[i]
+        dating = f'<p class="meta">{t(r["dating_basis"])}</p>' if r['dating_basis'] else ''
         return (f'<li><div><b>{t(r["event_period"])}</b>'
                 f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span></div>'
-                f'<div><p>{t(r["issue"])} — {t(r["authority"])}</p><p class="meta">{t(r["dating_basis"])}</p>'
+                f'<div><p>{t(r["issue"])} — {t(r["authority"])}</p>{dating}'
                 f'{self.ref(i, tp)}</div></li>')
 
     def period_list(self, heading, ids, tp, tag='ul', intro=''):
@@ -472,7 +478,7 @@ class Renderer:
                 f'historical bound, not necessarily the composition year.</p>{"".join(works)}</section></section>')
 
     def footer(self):
-        return (f'<footer class="footer">Last updated {datetime.now().date()} · {len(self.topics)} topic studies · '
+        return (f'<footer class="footer">{len(self.topics)} topic studies · '
                 f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological and contextual relationships</footer>')
 
     def dataset(self):
@@ -480,7 +486,7 @@ class Renderer:
         keymap = [('id', 'ID'), ('topic', 'Topic'), ('layer', 'Layer'), ('issue', 'Issue'),
                   ('authority', 'Narrator or author'), ('witness', 'Witness'), ('date_kind', 'Date kind'),
                   ('event_period', 'Event period'), ('ah_from', 'AH from'), ('ah_to', 'AH to'),
-                  ('dating_basis', 'Dating basis'), ('authentication', 'Authentication / caveat'),
+                  ('dating_basis', 'Dating basis'), ('authentication', 'Authentication'),
                   ('source', 'Source'), ('url', 'URL'), ('assessment', 'Assessment'), ('area', 'Area'),
                   ('report_type', 'Report type'), ('core_chain', 'Core chain / attribution'),
                   ('chain_assessment', 'Chain audit'), ('cross_reference', 'Audit cross-reference')]
