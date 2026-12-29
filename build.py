@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generate index.html from salah_chronology.sqlite.
+"""Generate index.html from topics.sqlite.
 
 The database is the only place content is edited. This script reads it, checks it
-for broken references, and writes one self-contained index.html (CSS and JS from
-static/ are inlined). Only the Python standard library is needed.
+for broken references, and writes one self-contained index.html using the CSS
+and JavaScript in static/style.css and static/app.js.
+Only the Python standard library is needed.
 
-    python3 build.py                      # salah_chronology.sqlite -> index.html
+    python3 build.py                      # topics.sqlite -> index.html
     python3 build.py my.sqlite out.html   # custom paths
 """
 import json, re, sqlite3, sys
@@ -13,23 +14,14 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+from datetime import datetime
+
 
 HERE = Path(__file__).parent
-DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'salah_chronology.sqlite'
+DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
 OUT_PATH = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'index.html'
 
 SITE_TITLE = 'Tracing the Sunnah'
-EDITION = '0.4'
-
-# ---------------------------------------------------------------- fixed wording
-STUDY_DISCLAIMER = ('This is a preliminary historical study, not a fatwa. Missing data or undated evidence '
-                    'must not be interpreted as proof of historical absence or repeal.')
-NO_POSITIONS = ('There is no direct early madhhab position independently indexed for this topic yet. '
-                'The prophetic and early-practice evidence above should not be treated as a verified school ruling.')
-SOME_POSITIONS = ('Only the early positions documented by the indexed witnesses are shown. Absence of a school '
-                  'here means its earliest relevant texts have not yet been systematically extracted.')
-CHRONO_INTRO = ('Reported events, inferred dates and later juristic writings have different dates. '
-                'A scholar’s death year is an upper bound for an attributed legal view.')
 
 # Evidence layers -> card group on a topic page, in display order.
 LAYER_GROUPS = [
@@ -89,7 +81,7 @@ def load(db):
     q = lambda sql, *p: [dict(r) for r in db.execute(sql, p)]
     d = {}
     d['areas'] = [r['area'] for r in q('SELECT area FROM areas ORDER BY sort_order')]
-    d['evidence'] = {r['id']: r for r in q('SELECT * FROM evidence_by_area ORDER BY rowid')}
+    d['evidence'] = {r['id']: r for r in q('SELECT * FROM evidence_by_area')}
     d['evidence_order'] = [r['id'] for r in q('SELECT id FROM evidence ORDER BY rowid')]
     d['findings'] = q('SELECT * FROM findings ORDER BY rowid')
     d['directory'] = {r['topic']: r for r in q('SELECT * FROM topic_directory')}
@@ -200,7 +192,7 @@ class Renderer:
         return ('<article class="relationship">'
                 f'<div class="relation-type">{t(l["classification"])}</div><h4>{t(l["relation"])}</h4>'
                 f'<p>{t(l["basis"])}</p><p><b>Dating confidence:</b> {t(l["confidence"])}</p>'
-                f'<p><b>Limit:</b> {t(l["caveat"])}</p>'
+                f'<p><b>Interpretation:</b> {t(l["caveat"])}</p>'
                 '<details class="compact"><summary>Supporting sources</summary>'
                 f'{self.refs(ids_of(l["evidence_ids"]), here)}</details></article>')
 
@@ -229,18 +221,19 @@ class Renderer:
             judg = (f'<details class="technical"><summary>Hadith-critical judgments ({len(js)})</summary>'
                     + ''.join(self.judgment(j) for j in js)
                     + '<p><a href="#hadith-criticism">Open complete criticism index →</a></p></details>')
+        source_link = ext_link(r["url"], t(r["source"]) + ' <span aria-hidden="true">↗</span>', "source-link")
         return (f'<article class="evidence-card" data-evidence-id="{a(i)}" id="{tp["slug"]}--{a(i)}" tabindex="-1">\n'
                 f'<div class="ev-head"><div><h4>{t(r["issue"])}</h4><div class="attribution">{t(r["authority"])}</div></div>'
                 f'<span class="ref-id">{t(i)}</span></div>\n'
                 f'{related}<p class="witness">{t(r["witness"])}</p>\n'
-                f'<p class="source-line">{ext_link(r["url"], t(r["source"]) + " <span aria-hidden=\"true\">↗</span>", "source-link")}</p>\n'
-                '<div class="significance"><b>What this supports — and what it does not</b>'
+                f'<p class="source-line">{source_link}</p>\n'
+                '<div class="significance"><b>Assessment</b>'
                 f'<p>{t(r["assessment"])}</p></div>\n'
                 '<dl class="evidence-meta">'
                 f'<div><dt>Reported period</dt><dd>{t(r["event_period"])}</dd></div>'
                 f'<div><dt>Date status</dt><dd>{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</dd></div>'
                 f'<div class="full"><dt>Dating basis</dt><dd>{t(r["dating_basis"])}</dd></div>'
-                f'<div class="full"><dt>Authenticity / textual caveat</dt><dd>{t(r["authentication"])}</dd></div></dl>\n'
+                f'<div class="full"><dt>Authentication</dt><dd>{t(r["authentication"])}</dd></div></dl>\n'
                 '<details class="technical"><summary>Transmission and chain notes</summary>'
                 f'<p><b>{t(r["report_type"])}</b></p><p class="chain" dir="auto">{t(r["core_chain"])}</p>'
                 f'<p>{t(r["chain_assessment"])}</p>{xref}</details>{judg}</article>')
@@ -291,29 +284,18 @@ class Renderer:
         relative = pick(lambda r: r['date_kind'] == 'Relative' and r['id'] not in in_links)
         early = pick(lambda r: r['date_kind'] == 'Undated' and r['layer'] in EARLY_PRACTICE_LAYERS)
         legal = sort_date(pick(lambda r: r['date_kind'] == 'Bounded' and r['layer'] == 'Legal text'))
-        undated = len(pick(lambda r: r['date_kind'] == 'Undated'))
         out = [f'<section class="study-section" id="{tp["slug"]}--chronology">'
-               f'<h2>Historical development and abrogation assessment</h2><p class="intro-note">{CHRONO_INTRO}</p>']
-        if anchored or bounds:
-            out.append(self.period_list('Anchored or inferred dates', anchored, tp, 'ol'))
-            out.append(self.period_list('Broader historical bounds', bounds, tp))
-        else:
-            out.append('<p>No precise narrated event date is established by the currently indexed evidence.</p>')
-        out.append('<h3>Relative sequence and legal significance</h3>')
+               '<h2>Historical development and abrogation assessment</h2>']
+        out.append(self.period_list('Anchored or inferred dates', anchored, tp, 'ol'))
+        out.append(self.period_list('Broader historical bounds', bounds, tp))
         if placed:
+            out.append('<h3>Relative sequence and legal significance</h3>')
             out += [self.relationship(links[l], tp) for l in placed]
-        else:
-            out.append('<p>No independent chronological relationship is established in the current index for this topic.</p>')
+        elif not (anchored or bounds or relative or early or legal):
+            out.append('<p>Event dates and relative order are undetermined.</p>')
         out.append(self.period_list('Additional relative-order reports', relative, tp))
-        out.append(self.period_list(
-            'Early practice without an exact event date', early, tp,
-            intro='<p class="intro-note">These are later-transmitted practice or interpretation witnesses. '
-                  'Their individual dates and order are not established.</p>'))
+        out.append(self.period_list('Early practice without an exact event date', early, tp))
         out.append(self.period_list('Later legal documentation', legal, tp))
-        if undated:
-            noun = 'witness' if undated == 1 else 'witnesses'
-            out.append(f'<p class="limit">{undated} displayed {noun} remain undated in the current study. '
-                       'Their evidence is shown in full above.</p>')
         out.append('</section>')
         return ''.join(out)
 
@@ -334,8 +316,11 @@ class Renderer:
                 f'<div class="compare-row"><div><b>{t(r["authority"])}</b><p class="meta">{t(r["role"])}</p></div>'
                 f'<div><p>{t(r["statement"])}</p>{self.refs(ids_of(r["evidence_ids"]), tp) if r["evidence_ids"] else ""}</div></div>'
                 for r in rows) + '</div>')
-        default = SOME_POSITIONS if (notes or (rows and not page['positions_subheading'])) else NO_POSITIONS
-        out.append(f'<p class="limit">{t(page["positions_note"] or default)}</p></section>')
+        if page['positions_note']:
+            out.append(f'<p class="limit">{t(page["positions_note"])}</p>')
+        elif not rows and not notes:
+            out.append('<p>No juristic positions indexed.</p>')
+        out.append('</section>')
         return ''.join(out)
 
     def topic_page(self, n, tp):
@@ -343,20 +328,20 @@ class Renderer:
         out = [f'<article class="view topic-page" data-topic="{a(tp["name"])}" id="{s}" tabindex="-1">\n'
                f'<div class="breadcrumb"><a href="#topics">All topics</a><span aria-hidden="true"> / </span>{t(tp["area"])}</div>\n'
                f'<header class="topic-head"><h1>{t(tp["name"])}</h1><p class="question">{t(tp["page"]["question"])}</p></header>\n'
-               f'<div class="finding"><div class="finding-label">Preliminary conclusion</div>'
+               f'<div class="finding"><div class="finding-label">Assessment</div>'
                f'<h2>{t(f["status"])}</h2><p>{t(f["assessment"])}</p></div>\n'
                f'<nav aria-label="On this topic" class="section-nav"><a href="#{s}--evidence">Evidence ({len(tp["shown"])})</a>'
-               f'<a href="#{s}--chronology">Chronology</a><a href="#{s}--positions">Early positions</a>'
-               f'<a href="#{s}--limits">Unresolved questions</a></nav>\n']
+               f'<a href="#{s}--chronology">Chronology</a><a href="#{s}--positions">Positions</a>'
+               f'<a href="#{s}--limits">Further research</a></nav>\n']
         syn = self.d['synthesis'].get(tp['name'])
         if syn:  # stored as trusted HTML fragments (may contain <b>)
-            out.append('<section class="study-section synthesis"><h2>How to interpret the reports</h2>'
+            out.append('<section class="study-section synthesis"><h2>Key observations</h2>'
                        + ''.join(f'<p>{p}</p>' for p in syn) + '</section>\n')
         out.append(self.evidence_section(tp) + '\n')
         out.append(self.chronology_section(tp) + '\n')
         out.append(self.positions_section(tp) + '\n')
-        out.append(f'<section class="study-section" id="{s}--limits"><h2>Unresolved questions</h2>'
-                   f'<p>{t(f["research_gap"])}</p><p class="limit">{STUDY_DISCLAIMER}</p></section>\n')
+        out.append(f'<section class="study-section" id="{s}--limits"><h2>Further research</h2>'
+                   f'<p>{t(f["research_gap"])}</p></section>\n')
         rel = self.d['related'].get(tp['name'])
         if rel:
             out.append('<section class="study-section related"><h2>Related studies</h2><div class="related-links">'
@@ -446,8 +431,7 @@ class Renderer:
                 'chain or narrator.</p></header><div class="finding"><h2>Authentication is not a legal ruling</h2>'
                 '<p>Collection inclusion, a report’s grade, criticism of a wording, and criticism of a narrator answer '
                 'different questions. Even strong evidence of an event does not by itself show a continuing prescribed '
-                'practice. The index is selective: an omitted critic or grade means only that it has not yet been '
-                'indexed. Death years are biographical bounds; they do not date the judgment.</p></div>'
+                'practice.</p></div>'
                 '<div class="index-controls"><label>Search judgments<input id="crit-search" type="search" '
                 'placeholder="e.g. X155, Abu Zura, raising hands"></label><label>Authority<select id="crit-authority">'
                 f'<option value="">All authorities</option>{opt(j["authority"] for j in js)}</select></label>'
@@ -484,14 +468,12 @@ class Renderer:
                 f'<section class="study-section"><h2>Research method</h2>{method}</section>'
                 f'<section class="study-section"><h2>Regional transmission threads</h2>{regions}</section>'
                 f'<section class="study-section"><h2>Comparisons across early jurists</h2>{comps}</section>'
-                '<section class="study-section"><h2>Early works</h2><p class="intro-note">The author’s death year is a '
+                '<section class="study-section"><h2>Source works</h2><p class="intro-note">The author’s death year is a '
                 f'historical bound, not necessarily the composition year.</p>{"".join(works)}</section></section>')
 
     def footer(self):
-        return (f'<footer class="footer">Reading edition {EDITION} · {len(self.topics)} topic studies · '
-                f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological relationships. '
-                'Existing source references and research assessments are preserved; additional reading questions '
-                'and summaries are based on that evidence.</footer>')
+        return (f'<footer class="footer">Last updated {datetime.now().date()} · {len(self.topics)} topic studies · '
+                f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological and contextual relationships</footer>')
 
     def dataset(self):
         """The subset of the database that the page's search, index and CSV export use."""
@@ -511,8 +493,12 @@ class Renderer:
         return json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 
     def document(self):
-        css = (HERE / 'static' / 'style.css').read_text(encoding='utf-8')
-        js = (HERE / 'static' / 'app.js').read_text(encoding='utf-8')
+        css_path, js_path = HERE / 'static' / 'style.css', HERE / 'static' / 'app.js'
+        for path in (css_path, js_path):
+            if not path.is_file():
+                sys.exit(f'Missing required static asset: {path}')
+        css = css_path.read_text(encoding='utf-8')
+        js = js_path.read_text(encoding='utf-8')
         pages = '\n'.join(self.topic_page(n, tp) for n, tp in enumerate(self.topics))
         return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
                 '<meta content="width=device-width,initial-scale=1" name="viewport">'
