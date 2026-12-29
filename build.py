@@ -14,6 +14,7 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+from datetime import datetime
 
 HERE = Path(__file__).parent
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
@@ -478,7 +479,7 @@ class Renderer:
                 f'historical bound, not necessarily the composition year.</p>{"".join(works)}</section></section>')
 
     def footer(self):
-        return (f'<footer class="footer">{len(self.topics)} topic studies · '
+        return (f'<footer class="footer">Last updated {datetime.now().date()} · {len(self.topics)} topic studies · '
                 f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological and contextual relationships</footer>')
 
     def dataset(self):
