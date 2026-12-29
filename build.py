@@ -28,7 +28,7 @@ LAYER_GROUPS = [
     ('Prophetic reports', {'Prophetic report'}),
     ('Historical anchors', {'Historical anchor'}),
     ('Companion and early practice', {'Companion practice', 'Companion / early practice'}),
-    ('Successor and communal transmission', {'Successor/community practice', 'Successor / early practice', 'Successor report'}),
+    ('Successor and communal transmission', {'Successor / community practice', 'Successor / early practice', 'Successor report'}),
     ('Early legal texts', {'Legal text'}),
 ]
 EARLY_PRACTICE_LAYERS = LAYER_GROUPS[3][1] | LAYER_GROUPS[4][1]
