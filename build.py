@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote
 from datetime import datetime
 
+
 HERE = Path(__file__).parent
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
 OUT_PATH = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'index.html'
