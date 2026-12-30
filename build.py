@@ -94,6 +94,14 @@ def load(db):
     d['comparison_topics'] = defaultdict(list)
     for r in q('SELECT * FROM comparison_topics ORDER BY topic, seq'):
         d['comparison_topics'][r['topic']].append(r['comparison_id'])
+    # The same source can be directly relevant to more than one topic.
+    # Store each topical excerpt separately without duplicating source metadata.
+    d['evidence_text'] = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_evidence_text'").fetchone():
+        for r in q('SELECT * FROM topic_evidence_text'):
+            d['evidence_text'][(r['topic'], r['evidence_id'])] = {
+                k: r[k] for k in ('issue', 'witness', 'assessment')
+            }
     d['positions'] = defaultdict(list)
     for r in q('SELECT * FROM topic_positions ORDER BY topic, seq'):
         d['positions'][r['topic']].append(r)
@@ -129,6 +137,11 @@ def check(d):
             errors.append(f'topic {f["topic"]!r} has no row in topic_directory (needs an area)')
         elif d['directory'][f['topic']]['area'] not in d['areas']:
             errors.append(f'area {d["directory"][f["topic"]]["area"]!r} is missing from the areas table')
+    finding_ids = {f['topic']: set(ids_of(f['evidence_ids'])) for f in d['findings']}
+    for (topic, i) in d['evidence_text']:
+        need_ids(f'topic_evidence_text[{topic}, {i}]', [i])
+        if topic not in topics or (i in ev and i not in finding_ids.get(topic, set()) and ev[i]['topic'] != topic):
+            errors.append(f'topic_evidence_text[{topic}, {i}]: evidence not present in topic')
     for i, r in ev.items():
         if r['topic'] not in topics:
             errors.append(f'evidence {i}: topic {r["topic"]!r} not in findings')
@@ -208,11 +221,16 @@ class Renderer:
                 f'<p>{ext_link(j["url"], t(j["source_ref"]) + " ↗")}</p>'
                 f'{provenance}</div>')
 
+    def contextual_evidence(self, i, tp):
+        base = self.ev[i]
+        text = self.d['evidence_text'].get((tp['name'], i))
+        return {**base, **text} if text is not None else base
+
     # ---- evidence card
     def card(self, i, tp):
-        r = self.ev[i]
+        r = self.contextual_evidence(i, tp)
         related = ''
-        if r['topic'] != tp['name']:
+        if r['topic'] != tp['name'] and (tp['name'], i) not in self.d['evidence_text']:
             related = (f'<p class="related-note">Related evidence from '
                        f'<a href="#{slug(r["topic"])}">{t(r["topic"])}</a></p>')
         xref = ''
@@ -266,7 +284,7 @@ class Renderer:
         return ''.join(out)
 
     def period_item(self, i, tp):
-        r = self.ev[i]
+        r = self.contextual_evidence(i, tp)
         dating = f'<p class="meta">{t(r["dating_basis"])}</p>' if r['dating_basis'] else ''
         return (f'<li><div><b>{t(r["event_period"])}</b>'
                 f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span></div>'
@@ -307,7 +325,14 @@ class Renderer:
         out.append('</section>')
         return ''.join(out)
 
+    def has_positions(self, tp):
+        name = tp['name']
+        return bool(self.d['comparisons'] and self.d['comparison_topics'].get(name)
+                    or self.d['positions'].get(name) or tp['page']['positions_note'])
+
     def positions_section(self, tp):
+        if not self.has_positions(tp):
+            return ''
         page = tp['page']
         heading = ('Companion, Successor and early or later juristic positions' if page['includes_later_texts']
                    else 'Companion, Successor and early juristic positions')
@@ -315,7 +340,8 @@ class Renderer:
         notes = [self.d['comparisons'][c] for c in self.d['comparison_topics'].get(tp['name'], [])]
         for c in notes:
             out.append(f'<div class="compare-note"><h4>{t(c["authorities"])}</h4><p>{t(c["observation"])}</p>'
-                       f'<p class="limit">{t(c["limitation"])}</p>{self.refs(ids_of(c["evidence_ids"]), tp)}</div>')
+                       + (f'<p class="limit">{t(c["limitation"])}</p>' if c['limitation'] else '')
+                       + f'{self.refs(ids_of(c["evidence_ids"]), tp)}</div>')
         rows = self.d['positions'].get(tp['name'], [])
         if rows:
             if page['positions_subheading']:
@@ -326,8 +352,6 @@ class Renderer:
                 for r in rows) + '</div>')
         if page['positions_note']:
             out.append(f'<p class="limit">{t(page["positions_note"])}</p>')
-        elif not rows and not notes:
-            out.append('<p>No juristic positions indexed.</p>')
         out.append('</section>')
         return ''.join(out)
 
@@ -339,8 +363,9 @@ class Renderer:
                f'<div class="finding"><div class="finding-label">Assessment</div>'
                f'<h2>{t(f["status"])}</h2><p>{t(f["assessment"])}</p></div>\n'
                f'<nav aria-label="On this topic" class="section-nav"><a href="#{s}--evidence">Evidence ({len(tp["shown"])})</a>'
-               f'<a href="#{s}--chronology">Chronology</a><a href="#{s}--positions">Positions</a>'
-               f'<a href="#{s}--limits">Further research</a></nav>\n']
+               f'<a href="#{s}--chronology">Chronology</a>'
+               + (f'<a href="#{s}--positions">Positions</a>' if self.has_positions(tp) else '')
+               + f'<a href="#{s}--limits">Further research</a></nav>\n']
         syn = self.d['synthesis'].get(tp['name'])
         if syn:  # stored as trusted HTML fragments (may contain <b>)
             out.append('<section class="study-section synthesis"><h2>Key observations</h2>'
@@ -455,11 +480,14 @@ class Renderer:
                          for m in d['methodology'])
         regions = ''.join(
             f'<article class="compare-note"><h3>{t(r["region"])}</h3><p><b>{t(r["authorities"])}</b></p>'
-            f'<p>{t(r["observation"])}</p><p class="limit">{t(r["limitation"])}</p>{self.refs(ids_of(r["evidence_ids"]))}</article>'
+            f'<p>{t(r["observation"])}</p>'
+            + (f'<p class="limit">{t(r["limitation"])}</p>' if r['limitation'] else '')
+            + f'{self.refs(ids_of(r["evidence_ids"]))}</article>'
             for r in d['regions'])
         comps = ''.join(
             f'<article class="compare-note"><h3>{t(c["topic"])} · {t(c["authorities"])}</h3><p>{t(c["observation"])}</p>'
-            f'<p class="limit">{t(c["limitation"])}</p>{self.refs(ids_of(c["evidence_ids"]))}</article>'
+            + (f'<p class="limit">{t(c["limitation"])}</p>' if c['limitation'] else '')
+            + f'{self.refs(ids_of(c["evidence_ids"]))}</article>'
             for c in d['comparisons'].values())
         works = []
         for w in d['works']:
