@@ -14,8 +14,6 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
-from datetime import datetime
-
 
 HERE = Path(__file__).parent
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
@@ -204,8 +202,7 @@ class Renderer:
     def relationship(self, l, here=None):
         return ('<article class="relationship">'
                 f'<div class="relation-type">{t(l["classification"])}</div><h4>{t(l["relation"])}</h4>'
-                f'<p>{t(l["basis"])}</p><p><b>Dating confidence:</b> {t(l["confidence"])}</p>'
-                + (f'<p><b>Interpretation:</b> {t(l["caveat"])}</p>' if l['caveat'] else '')
+                f'<p>{t(l["basis"])}</p>'
                 +                 '<details class="compact"><summary>Supporting sources</summary>'
                 f'{self.refs(ids_of(l["evidence_ids"]), here)}</details></article>')
 
@@ -242,6 +239,8 @@ class Renderer:
             judg = (f'<details class="technical"><summary>Hadith-critical judgments ({len(js)})</summary>'
                     + ''.join(self.judgment(j) for j in js)
                     + '<p><a href="#hadith-criticism">Open complete criticism index →</a></p></details>')
+        date_status = (f'<div><dt>Historical date / bound</dt><dd>{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</dd></div>'
+                       if r["ah_from"] is not None or r["ah_to"] is not None else '')
         dating = (f'<div class="full"><dt>Dating basis</dt><dd>{t(r["dating_basis"])}</dd></div>'
                   if r['dating_basis'] else '')
         chain_note = f'<p>{t(r["chain_assessment"])}</p>' if r['chain_assessment'] else ''
@@ -256,7 +255,7 @@ class Renderer:
                 f'{significance}'
                 '<dl class="evidence-meta">'
                 f'<div><dt>Reported period</dt><dd>{t(r["event_period"])}</dd></div>'
-                f'<div><dt>Date status</dt><dd>{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</dd></div>'
+                f'{date_status}'
                 f'{dating}'
                 f'<div class="full"><dt>Authentication</dt><dd>{t(r["authentication"])}</dd></div></dl>\n'
                 '<details class="technical"><summary>Transmission and chain notes</summary>'
@@ -287,7 +286,8 @@ class Renderer:
         r = self.contextual_evidence(i, tp)
         dating = f'<p class="meta">{t(r["dating_basis"])}</p>' if r['dating_basis'] else ''
         return (f'<li><div><b>{t(r["event_period"])}</b>'
-                f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span></div>'
+                + (f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span>' if r['ah_from'] is not None or r['ah_to'] is not None else '')
+                + '</div>'
                 f'<div><p>{t(r["issue"])} — {t(r["authority"])}</p>{dating}'
                 f'{self.ref(i, tp)}</div></li>')
 
@@ -317,11 +317,11 @@ class Renderer:
         if placed:
             out.append('<h3>Relative sequence and legal significance</h3>')
             out += [self.relationship(links[l], tp) for l in placed]
-        elif not (anchored or bounds or relative or early or legal):
-            out.append('<p>Event dates and relative order are undetermined.</p>')
         out.append(self.period_list('Additional relative-order reports', relative, tp))
-        out.append(self.period_list('Early practice without an exact event date', early, tp))
+        out.append(self.period_list('Companion and early practice', early, tp))
         out.append(self.period_list('Later legal documentation', legal, tp))
+        if not (anchored or bounds or relative or early or legal or placed):
+            out.append(self.period_list('Prophetic reports', shown, tp))
         out.append('</section>')
         return ''.join(out)
 
@@ -365,7 +365,7 @@ class Renderer:
                f'<nav aria-label="On this topic" class="section-nav"><a href="#{s}--evidence">Evidence ({len(tp["shown"])})</a>'
                f'<a href="#{s}--chronology">Chronology</a>'
                + (f'<a href="#{s}--positions">Positions</a>' if self.has_positions(tp) else '')
-               + f'<a href="#{s}--limits">Further research</a></nav>\n']
+               + '</nav>\n']
         syn = self.d['synthesis'].get(tp['name'])
         if syn:  # stored as trusted HTML fragments (may contain <b>)
             out.append('<section class="study-section synthesis"><h2>Key observations</h2>'
@@ -373,8 +373,6 @@ class Renderer:
         out.append(self.evidence_section(tp) + '\n')
         out.append(self.chronology_section(tp) + '\n')
         out.append(self.positions_section(tp) + '\n')
-        out.append(f'<section class="study-section" id="{s}--limits"><h2>Further research</h2>'
-                   f'<p>{t(f["research_gap"])}</p></section>\n')
         rel = self.d['related'].get(tp['name'])
         if rel:
             out.append('<section class="study-section related"><h2>Related studies</h2><div class="related-links">'
@@ -461,10 +459,7 @@ class Renderer:
         opt = lambda vals: ''.join(f'<option value="{a(v)}">{t(v)}</option>' for v in sorted(set(vals)))
         return ('<section class="view" id="hadith-criticism" tabindex="-1"><header class="topic-head">'
                 '<h1>Hadith criticism</h1><p class="question">Compare named assessments of the same report, variant, '
-                'chain or narrator.</p></header><div class="finding"><h2>Authentication is not a legal ruling</h2>'
-                '<p>Collection inclusion, a report’s grade, criticism of a wording, and criticism of a narrator answer '
-                'different questions. Even strong evidence of an event does not by itself show a continuing prescribed '
-                'practice.</p></div>'
+                'chain or narrator.</p></header>'
                 '<div class="index-controls"><label>Search judgments<input id="crit-search" type="search" '
                 'placeholder="e.g. X155, Abu Zura, raising hands"></label><label>Authority<select id="crit-authority">'
                 f'<option value="">All authorities</option>{opt(j["authority"] for j in js)}</select></label>'
@@ -494,9 +489,11 @@ class Renderer:
             cov = ids_of(w['coverage'])
             if cov and all(i in self.ev for i in cov):
                 cov_html = '<p class="meta">Coverage: See indexed sources.</p>' + self.refs(cov)
-            else:
+            elif w['coverage']:
                 cov_html = f'<p class="meta">Coverage: {t(w["coverage"])}</p>'
-            death = f'd. {t(w["death_ah"])} AH' if w['death_ah'] is not None else 'Death date not recorded'
+            else:
+                cov_html = ''
+            death = f'd. {t(w["death_ah"])} AH' if w['death_ah'] is not None else ''
             works.append(f'<div class="work-row"><div><b>{t(w["author"])}</b><p class="meta">{death}</p></div>'
                          f'<div><h3>{ext_link(w["url"], t(w["work"]) + " ↗")}</h3><p>{t(w["role"])}</p>{cov_html}</div></div>')
         return ('<section class="view" id="methods" tabindex="-1"><header class="topic-head"><h1>Sources and methodology</h1>'
@@ -504,11 +501,11 @@ class Renderer:
                 f'<section class="study-section"><h2>Research method</h2>{method}</section>'
                 f'<section class="study-section"><h2>Regional transmission threads</h2>{regions}</section>'
                 f'<section class="study-section"><h2>Comparisons across early jurists</h2>{comps}</section>'
-                '<section class="study-section"><h2>Source works</h2><p class="intro-note">The author’s death year is a '
-                f'historical bound, not necessarily the composition year.</p>{"".join(works)}</section></section>')
+                '<section class="study-section"><h2>Source works</h2>'
+                f'{"".join(works)}</section></section>')
 
     def footer(self):
-        return (f'<footer class="footer">Last updated {datetime.now().date()} · {len(self.topics)} topic studies · '
+        return (f'<footer class="footer">{len(self.topics)} topic studies · '
                 f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological and contextual relationships</footer>')
 
     def dataset(self):
@@ -521,10 +518,11 @@ class Renderer:
                   ('report_type', 'Report type'), ('core_chain', 'Core chain / attribution'),
                   ('chain_assessment', 'Chain audit'), ('cross_reference', 'Audit cross-reference')]
         records = [{k2: self.ev[i][k1] for k1, k2 in keymap} for i in self.d['evidence_order']]
-        findings = [[f['topic'], f['status'], f['assessment'], f['evidence_ids'], f['research_gap']]
+        findings = [[f['topic'], f['status'], f['assessment'], f['evidence_ids']]
                     for f in self.d['findings']]
+        legacy = {**LEGACY_HASHES, **{tp['slug'] + '--limits': tp['slug'] + '--chronology' for tp in self.topics}}
         data = {'records': records, 'findings': findings, 'critical_judgments': self.d['judgments'],
-                'legacy': LEGACY_HASHES}
+                'legacy': legacy}
         # "</" must not appear inside a <script> element
         return json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 
