@@ -14,6 +14,8 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+from datetime import datetime
+
 
 HERE = Path(__file__).parent
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'topics.sqlite'
