@@ -505,7 +505,7 @@ class Renderer:
                 f'{"".join(works)}</section></section>')
 
     def footer(self):
-        return (f'<footer class="footer">{len(self.topics)} topic studies · '
+        return (f'<footer class="footer">Last updated {datetime.now().date()} · {len(self.topics)} topic studies · '
                 f'{len(self.ev)} evidence entries · {len(self.d["links"])} chronological and contextual relationships</footer>')
 
     def dataset(self):
