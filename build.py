@@ -523,6 +523,15 @@ class Renderer:
         findings = [[f['topic'], f['status'], f['assessment'], f['evidence_ids']]
                     for f in self.d['findings']]
         legacy = {**LEGACY_HASHES, **{tp['slug'] + '--limits': tp['slug'] + '--chronology' for tp in self.topics}}
+        # Preserve both former recitation topic URLs, including their evidence links.
+        merged = 'recitation-in-congregational-prayer'
+        merged_page = next((tp for tp in self.topics if tp['slug'] == merged), None)
+        if merged_page:
+            for old in ('recitation-behind-imam', 'congregational-recitation'):
+                legacy[old] = merged
+                for suffix in ('evidence', 'chronology', 'positions', *merged_page['shown']):
+                    legacy[old + '--' + suffix] = merged + '--' + suffix
+                legacy[old + '--limits'] = merged + '--chronology'
         data = {'records': records, 'findings': findings, 'critical_judgments': self.d['judgments'],
                 'legacy': legacy}
         # "</" must not appear inside a <script> element
