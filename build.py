@@ -35,7 +35,11 @@ LAYER_GROUPS = [
 EARLY_PRACTICE_LAYERS = LAYER_GROUPS[3][1] | LAYER_GROUPS[4][1]
 
 # Old addresses that should still open the right page.
-LEGACY_HASHES = {'repeating-prayers-and-differing-intentions': 'repeating-an-obligatory-prayer'}
+LEGACY_HASHES = {
+    'repeating-prayers-and-differing-intentions': 'repeating-an-obligatory-prayer',
+    **{'placement-of-hands--' + i: 'bowing-and-prostration--' + i for i in ('H06', 'H07', 'H08')},
+    **{'supplication-after-prayer--' + i: 'bowing-and-prostration--' + i for i in ('D03', 'D04')},
+}
 
 
 # ---------------------------------------------------------------- helpers
@@ -100,7 +104,7 @@ def load(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_evidence_text'").fetchone():
         for r in q('SELECT * FROM topic_evidence_text'):
             d['evidence_text'][(r['topic'], r['evidence_id'])] = {
-                k: r[k] for k in ('issue', 'witness', 'assessment')
+                k: r[k] for k in ('issue', 'witness')
             }
     d['positions'] = defaultdict(list)
     for r in q('SELECT * FROM topic_positions ORDER BY topic, seq'):
@@ -226,43 +230,70 @@ class Renderer:
         return {**base, **text} if text is not None else base
 
     # ---- evidence card
+    def source_details(self, r):
+        """One structured classification section; show transmission only when present."""
+        if r['layer'] == 'Quran':
+            return ''
+        judgments = self.d['judgments_by_ev'].get(r['id'], [])
+        chain = (r['core_chain'] or '').strip()
+        # Printed-name lists may combine several routes. They are not a
+        # reconstructed chain and must not be presented as one.
+        printed = chain.startswith('Source-listed transmitters (printed order):')
+        if printed:
+            chain = chain.split(':', 1)[1].strip()
+        elif '→' not in chain:
+            chain = ''
+        chain = re.sub(r';?\s*see (?:the )?linked (?:Arabic chain|Arabic transmission|full isnad)\.?', '', chain, flags=re.I).strip(' ;')
+        rows = []
+        for j in judgments:
+            scope = j['assessment_scope']
+            # Source titles are already shown on the card or in the judgment citation.
+            # Only show a subject when it identifies a distinct narrator, route or wording.
+            subject = j['subject'].strip()
+            show_subject = (scope != 'Collection inclusion'
+                            and subject.casefold() not in
+                            {j['source_ref'].strip().casefold(), r['source'].strip().casefold()})
+            citation = (f' <span class="meta">({ext_link(j["url"], t(j["source_ref"]))})</span>'
+                        if j['url'] and url(j['url']) != url(r['url']) else '')
+            detail = (f'<p class="meta">{t(scope)}: {t(j["subject"])}</p>' if show_subject else '')
+            reason = f'<p>{t(j["reason"])}</p>' if j['reason'] else ''
+            rows.append(f'<div class="judgment-card"><p><b>{t(j["authority"])}</b> — {t(j["judgment"])}{citation}</p>{detail}{reason}</div>')
+        classification = ''.join(rows)
+        details = ''
+        heading = 'Transmitters named in the source' if printed else 'Chain of transmission'
+        if chain:
+            chain_html = f'<p class="chain" dir="auto">{t(chain)}</p>'
+            details = (f'<details class="compact"><summary>{heading}</summary>{chain_html}</details>'
+                       if classification else chain_html)
+        xref = (r['cross_reference'] or '').strip()
+        cited = {url(r['url']), *(url(j['url']) for j in judgments)}
+        if xref and url(xref) not in cited:
+            details += f'<p>{ext_link(xref, "Related source")}</p>'
+        if classification:
+            return ('<div class="technical source-classification"><b>Hadith classification</b>'
+                    + classification + details + '</div>')
+        if details and chain:
+            return f'<details class="technical source-transmission"><summary>{heading}</summary>' + details + '</details>'
+        if details:
+            return '<div class="technical">' + details + '</div>'
+        return ''
+
     def card(self, i, tp):
         r = self.contextual_evidence(i, tp)
         related = ''
         if r['topic'] != tp['name'] and (tp['name'], i) not in self.d['evidence_text']:
             related = (f'<p class="related-note">Related evidence from '
                        f'<a href="#{slug(r["topic"])}">{t(r["topic"])}</a></p>')
-        xref = ''
-        if r['cross_reference']:
-            xref = f'<p>{ext_link(r["cross_reference"], "Additional critical reference ↗")}</p>'
-        js = self.d['judgments_by_ev'].get(i, [])
-        judg = ''
-        if js:
-            judg = (f'<details class="technical"><summary>Hadith-critical judgments ({len(js)})</summary>'
-                    + ''.join(self.judgment(j) for j in js)
-                    + '<p><a href="#hadith-criticism">Open complete criticism index →</a></p></details>')
-        date_status = (f'<div><dt>Historical date / bound</dt><dd>{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</dd></div>'
-                       if r["ah_from"] is not None or r["ah_to"] is not None else '')
-        dating = (f'<div class="full"><dt>Dating basis</dt><dd>{t(r["dating_basis"])}</dd></div>'
-                  if r['dating_basis'] else '')
-        chain_note = f'<p>{t(r["chain_assessment"])}</p>' if r['chain_assessment'] else ''
         source_link = ext_link(r["url"], t(r["source"]) + ' <span aria-hidden="true">↗</span>', "source-link")
-        significance = (f'<div class="significance"><b>Assessment</b><p>{t(r["assessment"])}</p></div>\n'
-                        if r['assessment'] else '')
         return (f'<article class="evidence-card" data-evidence-id="{a(i)}" id="{tp["slug"]}--{a(i)}" tabindex="-1">\n'
                 f'<div class="ev-head"><div><h4>{t(r["issue"])}</h4><div class="attribution">{t(r["authority"])}</div></div>'
                 f'<span class="ref-id">{t(i)}</span></div>\n'
                 f'{related}<p class="witness">{t(r["witness"])}</p>\n'
                 f'<p class="source-line">{source_link}</p>\n'
-                f'{significance}'
                 '<dl class="evidence-meta">'
                 f'<div><dt>Reported period</dt><dd>{t(r["event_period"])}</dd></div>'
-                f'{date_status}'
-                f'{dating}'
-                f'<div class="full"><dt>Authentication</dt><dd>{t(r["authentication"])}</dd></div></dl>\n'
-                '<details class="technical"><summary>Transmission and chain notes</summary>'
-                f'<p><b>{t(r["report_type"])}</b></p><p class="chain" dir="auto">{t(r["core_chain"])}</p>'
-                f'{chain_note}{xref}</details>{judg}</article>')
+                '</dl>\n'
+                f'{self.source_details(r)}</article>')
 
     # ---- topic page sections
     def evidence_section(self, tp):
@@ -288,7 +319,7 @@ class Renderer:
         r = self.contextual_evidence(i, tp)
         dating = f'<p class="meta">{t(r["dating_basis"])}</p>' if r['dating_basis'] else ''
         return (f'<li><div><b>{t(r["event_period"])}</b>'
-                + (f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span>' if r['ah_from'] is not None or r['ah_to'] is not None else '')
+                + (f'<span class="date-kind">{t(date_label(r["date_kind"], r["ah_from"], r["ah_to"]))}</span>' if any(n is not None and not re.search(r'(?<!\d)' + str(n) + r'(?!\d)', r['event_period']) for n in (r['ah_from'], r['ah_to'])) else '')
                 + '</div>'
                 f'<div><p>{t(r["issue"])} — {t(r["authority"])}</p>{dating}'
                 f'{self.ref(i, tp)}</div></li>')
@@ -435,7 +466,7 @@ class Renderer:
 
     def index_view(self):
         return ('<section class="view" id="index" tabindex="-1"><header class="topic-head"><h1>Evidence index</h1>'
-                f'<p class="question">Search all {len(self.ev)} records, including source metadata and chain audit notes. '
+                f'<p class="question">Search all {len(self.ev)} records, including source details and transmission. '
                 'Open a study to read each record in context.</p></header><div class="index-controls">'
                 '<label>Search sources and evidence<input id="index-search" placeholder="e.g. Muslim 395a, Ibn Umar, sujud" type="search"></label>'
                 '<label>Area<select id="index-area"><option value="">All areas</option></select></label>'
@@ -490,7 +521,7 @@ class Renderer:
         for w in d['works']:
             cov = ids_of(w['coverage'])
             if cov and all(i in self.ev for i in cov):
-                cov_html = '<p class="meta">Coverage: See indexed sources.</p>' + self.refs(cov)
+                cov_html = self.refs(cov)
             elif w['coverage']:
                 cov_html = f'<p class="meta">Coverage: {t(w["coverage"])}</p>'
             else:
@@ -515,11 +546,12 @@ class Renderer:
         keymap = [('id', 'ID'), ('topic', 'Topic'), ('layer', 'Layer'), ('issue', 'Issue'),
                   ('authority', 'Narrator or author'), ('witness', 'Witness'), ('date_kind', 'Date kind'),
                   ('event_period', 'Event period'), ('ah_from', 'AH from'), ('ah_to', 'AH to'),
-                  ('dating_basis', 'Dating basis'), ('authentication', 'Authentication'),
-                  ('source', 'Source'), ('url', 'URL'), ('assessment', 'Assessment'), ('area', 'Area'),
-                  ('report_type', 'Report type'), ('core_chain', 'Core chain / attribution'),
-                  ('chain_assessment', 'Chain audit'), ('cross_reference', 'Audit cross-reference')]
+                  ('source', 'Source'), ('url', 'URL'), ('area', 'Area'),
+                  ('core_chain', 'Transmission / attribution'), ('cross_reference', 'Related source')]
         records = [{k2: self.ev[i][k1] for k1, k2 in keymap} for i in self.d['evidence_order']]
+        for row in records:
+            row['Hadith classification'] = '; '.join(
+                f'{j["authority"]}: {j["judgment"]}' for j in self.d['judgments_by_ev'].get(row['ID'], []))
         findings = [[f['topic'], f['status'], f['assessment'], f['evidence_ids']]
                     for f in self.d['findings']]
         legacy = {**LEGACY_HASHES, **{tp['slug'] + '--limits': tp['slug'] + '--chronology' for tp in self.topics}}
@@ -557,11 +589,52 @@ class Renderer:
                 f'<script id="dataset" type="application/json">{self.dataset()}</script>\n'
                 f'<script>\n{js}</script></body></html>\n')
 
+def check_database_integrity(db):
+    errors = []
+    if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+        errors.append('SQLite integrity check failed')
+    if db.execute('PRAGMA foreign_key_check').fetchone():
+        errors.append('SQLite foreign key check failed')
+    retired = {
+        'evidence': ('authentication', 'assessment'),
+        'chain_audit': ('assessment',),
+        'topic_evidence_text': ('assessment',),
+        'chronology_links': ('confidence', 'caveat'),
+        'findings': ('research_gap',),
+    }
+    for table, columns in retired.items():
+        for column in columns:
+            if db.execute(f"SELECT 1 FROM {table} WHERE COALESCE({column}, '') <> '' LIMIT 1").fetchone():
+                errors.append(f'Retired field populated: {table}.{column}')
+    tables = [
+        ('findings', 'topic', 'finding_evidence', 'topic'),
+        ('chronology_links', 'id', 'link_evidence', 'link_id'),
+        ('school_comparisons', 'id', 'comparison_evidence', 'comparison_id'),
+        ('regional_threads', 'region', 'regional_evidence', 'region'),
+    ]
+    for table, key, join_table, join_key in tables:
+        for id_, refs in db.execute(f'SELECT {key}, evidence_ids FROM {table}'):
+            actual = {r[0] for r in db.execute(
+                f'SELECT evidence_id FROM {join_table} WHERE {join_key}=?', (id_,))}
+            if set(ids_of(refs)) != actual:
+                errors.append(f'{table}: {id_} has inconsistent source references')
+    for id_, topic in db.execute(
+        'SELECT e.id,e.topic FROM evidence e LEFT JOIN finding_evidence f '
+        'ON e.id=f.evidence_id AND e.topic=f.topic WHERE f.evidence_id IS NULL'
+    ):
+        errors.append(f'{id_} is not registered in its own topic {topic}')
+    for row in db.execute(
+        'SELECT e.id FROM evidence e LEFT JOIN chain_audit a ON e.id=a.evidence_id WHERE a.evidence_id IS NULL'
+    ):
+        errors.append(f'{row[0]} is missing source metadata')
+    return errors
+
 
 def main():
     db = sqlite3.connect(DB_PATH)
     d = load(db)
     errors, warnings = check(d)
+    errors += check_database_integrity(db)
     for w in warnings:
         print('warning:', w)
     if errors:
